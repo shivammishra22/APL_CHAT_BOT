@@ -1,0 +1,87 @@
+# =====================================================================
+#  APL-AI-Platform — full stack
+#    docker compose up -d --build
+#  (project name = folder name, so the volumes from Step 1 — models + DB — are reused)
+#  GPU server:
+#    docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+# =====================================================================
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "20m", max-file: "5" }
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "127.0.0.1:5432:5432"          # localhost only (backups / debugging), never public
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *logging
+
+  ollama:
+    image: ollama/ollama:latest          # pin a version tag on the server once tested
+    restart: unless-stopped
+    environment:
+      OLLAMA_KEEP_ALIVE: 30m             # keep models in RAM between questions
+      OLLAMA_NUM_PARALLEL: "2"           # concurrent requests per model
+    volumes:
+      - ollama_models:/root/.ollama
+    ports:
+      - "127.0.0.1:11434:11434"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    logging: *logging
+
+  # one-shot: downloads the models into the ollama volume, then exits
+  ollama-init:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama: { condition: service_healthy }
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - ollama pull ${EMBEDDING_MODEL:-nomic-embed-text} && ollama pull ${LLM_MODEL:-llama3.1:8b}
+    restart: "no"
+
+  app:
+    build: .
+    image: apl-ai-platform:latest
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    environment:                         # container-specific values override .env
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      OLLAMA_BASE_URL: http://ollama:11434
+      DATA_DIR: /app/data
+      STORAGE_DIR: /app/storage
+      TESSERACT_CMD: ""                  # Linux image: tesseract is on PATH
+    depends_on:
+      postgres: { condition: service_healthy }
+      ollama-init: { condition: service_completed_successfully }
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    volumes:
+      - ./data:/app/data                 # department folders (IT, HR, Plant_Quantity, Product)
+      - ./storage:/app/storage           # processed-chunk cache + logs
+    logging: *logging
+
+volumes:
+  pgdata:
+  ollama_models:

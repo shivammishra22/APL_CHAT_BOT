@@ -1,0 +1,21 @@
+# never bake data, secrets or local envs into the image
+.env
+.env.*
+!.env.example
+data/
+storage/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+tests/
+.git/
+.gitignore
+.vscode/
+.idea/
+frontend/node_modules/
+frontend/dist/
+*.log
+docker-compose*.yml
+deploy/
